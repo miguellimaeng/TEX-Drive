@@ -20,18 +20,20 @@ module.exports = async function (req, res) {
   function query(withName) {
     return '[out:json][timeout:8];way(around:35,' + lat + ',' + lon + ')[highway][maxspeed]' + (withName && name ? '[name="' + name + '"]' : '') + ';out tags 8;';
   }
+  var why = [];
   async function ask(text) {
     for (var i = 0; i < HOSTS.length; i++) {
       try {
         var r = await u.upstream(HOSTS[i] + '?data=' + encodeURIComponent(text), { timeout: 9000 });
         if (r.ok) return await r.json();
-      } catch (e) { /* tenta o próximo servidor */ }
+        why.push(i + ':' + r.status);
+      } catch (e) { why.push(i + ':' + (e && e.name)); }
     }
     return null;
   }
   var d = await ask(query(true));
   if (d && (!d.elements || !d.elements.length) && name) d = await ask(query(false));
-  if (!d) return u.fail(res, 502, 'Serviço de limites indisponível');
+  if (!d) return u.fail(res, 502, 'Serviço de limites indisponível (' + why.join(',') + ')');
   var best = 0;
   (d.elements || []).forEach(function (e) { if (!best) best = parse(e.tags && e.tags.maxspeed); });
   res.statusCode = 200;
