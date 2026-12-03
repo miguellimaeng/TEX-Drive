@@ -1,21 +1,36 @@
-# TEX Drive V1.0 RC1 — Dark Edition
+# TEX Drive V2.0
 
-Candidato à publicação para testes, não homologado para condução. Tema escuro permanente.
+Central multimídia automotiva em PWA para iPad antigo (alvo: iPad 3 / iOS 9.3.6), com navegação GPS, rádios, computador de bordo e gestão do veículo.
+Aplicativo independente, inspirado em CarPlay/Android Auto/Waze. Não é um produto Apple nem substitui um navegador homologado.
 
-## Publicação
-1. Extraia o ZIP. Crie um repositório GitHub e envie o conteúdo da pasta (index.html na raiz).
-2. Na Vercel, importe o repositório, selecione Other (site estático), sem comando de build. Publique.
-3. Abra o endereço HTTPS no Safari do iPad; Compartilhar > Adicionar à Tela de Início.
-4. Execute a ferramenta de diagnóstico em Configurações e os testes abaixo com o veículo parado.
+- App: https://tex-drive.vercel.app
+- Estrutura: HTML/CSS/JS estáticos (ES5, sem build) + funções de servidor em `api/` (Vercel).
 
-## Testes de aceitação
-- Abrir os oito módulos; confirmar tema escuro, legibilidade e modo leve.
-- GPS, precisão, mapa, pesquisa, cálculo de rotas e voz. Não usar como único navegador.
-- Testar rádios, áudio local e Spotify externo, inclusive alternância entre telas.
-- Registrar abastecimento, manutenção e viagem; fechar e reabrir.
-- Exportar backup, restaurar em ambiente de teste e verificar os registros.
-- Abrir online, depois desligar a rede e testar reabertura e registros locais. Mapas offline não disponíveis.
-- Registrar modelo do iPad, iOS e falhas observadas.
+## Arquivos
 
-## Limitações
-Spotify externo; OBD2 não integrado; sem trânsito ao vivo; sem mapas offline. APIs públicas sujeitas a disponibilidade e políticas. GPS em segundo plano não garantido. Dados locais podem ser removidos pelo sistema; mantenha backups. A restauração substitui dados locais após confirmação. Não há publicação executada nem homologação no iPad.
+| Caminho | Função |
+|---|---|
+| `index.html` | Estrutura da página |
+| `css/app.css` | Estilos |
+| `js/app.js` | Aplicação (ES5, `"use strict"`) |
+| `js/sw-register.js` | Registro do Service Worker (apenas navegadores que o suportam) |
+| `vendor/leaflet/` | Leaflet 1.0.3 hospedado localmente (suporta iOS 7+) |
+| `api/*.js` | Funções de servidor: `tile`, `geocode`, `route`, `weather`, `radios` |
+| `sw.js`, `manifest.json` | PWA |
+| `diagnostic/` | Página de diagnóstico do aparelho |
+| `tests/e2e.js` | Teste ponta a ponta (Chromium 1024×768, GPS e rede simulados) |
+| `docs/` | Manual, matriz de requisitos, checklist de homologação |
+
+## Por que existe a pasta `api/`
+
+O iOS 9 não confia em certificados HTTPS emitidos após 2021 por várias autoridades (ex.: Let's Encrypt) e não tem CORS/TLS modernos. Para que o iPad fale **apenas com o domínio do próprio app**, mapa, busca, rotas, clima e rádios passam por funções de servidor que repassam a consulta aos serviços abertos (OpenStreetMap, Nominatim, OSRM/FOSSGIS, Open-Meteo, Radio Browser). Se `/api` falhar, o app tenta o endereço direto do serviço.
+Os destinos são fixos (não é um proxy aberto) e os mapas usam cache longo na borda, conforme a política de uso dos tiles do OpenStreetMap. Uso pessoal.
+
+## Desenvolvimento
+
+```bash
+npx vercel dev            # ou qualquer servidor estático para a interface
+NODE_PATH=$(npm root -g) node tests/e2e.js
+```
+
+Regras do código: somente ES5 (sem `=>`, `let`, `const`, `async`, template strings, vírgula final em chamadas), sem dependências pesadas, sem WebGL.
