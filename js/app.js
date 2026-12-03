@@ -1772,6 +1772,8 @@
           limitAt = Date.now();
         } else if (!err) {
           limitVal = 0;
+        } else {
+          limitReq = Date.now() + 120000; // serviço indisponível: tenta de novo só em ~2 min
         }
       }
     );

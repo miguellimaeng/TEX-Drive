@@ -1,6 +1,6 @@
 'use strict';
 var u = require('./_util');
-var HOSTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+var HOSTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 // Limite de velocidade (tag maxspeed do OpenStreetMap) da via mais próxima. Resposta em cache por ~110 m.
 function parse(v) {
   v = String(v || '').trim();
