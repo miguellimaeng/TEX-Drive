@@ -15,7 +15,7 @@ function fakeRoute() {
   for (i = 0; i <= 20; i++) c.push([-49.08 + i * 0.001, -26.48]);
   return { routes: [
     { distance: 2000, duration: 240, geometry: { type: 'LineString', coordinates: c },
-      legs: [{ steps: [
+      legs: [{ annotation: { maxspeed: c.slice(1).map(function (_, i) { return i < 15 ? { speed: 60, unit: 'km/h' } : { unknown: true }; }) }, steps: [
         { distance: 1000, name: 'Rua A', maneuver: { type: 'depart', modifier: 'straight' } },
         { distance: 1000, name: 'Rua B', maneuver: { type: 'turn', modifier: 'right' } },
         { distance: 0, name: 'Rua B', maneuver: { type: 'arrive' } } ] }] },
@@ -34,10 +34,10 @@ function fakeRoute() {
   var browser = await pw.chromium.launch();
   var ctx = await browser.newContext({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: 1, geolocation: { latitude: -26.48, longitude: -49.08, accuracy: 20 }, permissions: ['geolocation'], locale: 'pt-BR' });
   var page = await ctx.newPage();
-  var errors = [], api = { tile: 0, geocode: 0, route: 0, weather: 0, radios: 0 };
+  var errors = [], tileFail = false, tileKeys = {}, api = { tile: 0, geocode: 0, route: 0, weather: 0, radios: 0 };
   page.on('pageerror', function (e) { errors.push(String(e)); });
   page.on('console', function (m) { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  await ctx.route('**/api/tile**', function (r) { api.tile++; r.fulfill({ contentType: 'image/png', body: PNG }); });
+  await ctx.route('**/api/tile**', function (r) { api.tile++; tileKeys[r.request().url()] = (tileKeys[r.request().url()] || 0) + 1; if (tileFail) return r.abort('internetdisconnected'); r.fulfill({ contentType: 'image/png', body: PNG }); });
   await ctx.route('**/api/geocode**', function (r) { api.geocode++; r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ display_name: 'Praça Central, Joinville', lat: '-26.4800', lon: '-49.0600' }]) }); });
   await ctx.route('**/api/route**', function (r) { api.route++; r.fulfill({ contentType: 'application/json', body: JSON.stringify(fakeRoute()) }); });
   await ctx.route('**/api/weather**', function (r) { api.weather++; r.fulfill({ contentType: 'application/json', body: JSON.stringify({ current: { temperature_2m: 24.5, weather_code: 1 } }) }); });
@@ -63,12 +63,18 @@ function fakeRoute() {
   await page.waitForFunction(function () { return document.querySelectorAll('.routechoice').length === 2; }, null, { timeout: 8000 });
   ok(api.route >= 1, 'rota calculada automaticamente após escolher o destino');
   ok(await page.isEnabled('#quickGo'), 'botão Ir agora habilitado');
+  ok((await page.evaluate(function () { return TEX.state().autoStartAt; })) > 0, 'contagem de início automático iniciada');
+  ok(/Iniciando em/.test(await page.textContent('#quickState')), 'contagem visível: ' + (await page.textContent('#quickState')));
   await page.screenshot({ path: path.join(OUT, '02-rota-pronta.png') });
+  await page.click('#autoCancel');
+  ok((await page.evaluate(function () { return TEX.state().autoStartAt; })) === 0, 'cancelar início automático funciona');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(function () { return document.body.className.indexOf('driving') < 0; }), 'rota não iniciou após cancelar');
 
   console.log('Navegação (mapa girando pela direção)');
   await page.click('#quickGo');
   await page.waitForFunction(function () { return document.body.className.indexOf('driving') >= 0; }, null, { timeout: 8000 });
-  ok(true, 'modo condução ativado automaticamente');
+  ok(true, 'modo condução ativado por Ir agora');
   // desloca o carro para o leste em passos (≈ 90° de direção)
   var lon = -49.08;
   for (var i = 0; i < 6; i++) {
@@ -85,6 +91,9 @@ function fakeRoute() {
   ok(!!m && Math.abs(Math.abs(parseFloat(m[1])) - 90) < 25, 'mapa girou para a direção do deslocamento (' + (m ? m[1] : 'sem rotação') + '°)');
   ok(st.size[0] >= st.frame[0] && st.size[1] >= st.frame[1], 'camada do mapa cobre a janela ao girar (' + st.size + ' ≥ ' + st.frame + ')');
   ok(/Vire|Siga|Inicie/.test(st.turn || ''), 'instrução de navegação exibida: ' + st.turn);
+  var lim = await page.evaluate(function () { var b = document.getElementById('limitBadge'); return { show: b.style.display !== 'none', txt: b.textContent, st: TEX.state() }; });
+  ok(lim.show && lim.txt === '60', 'limite de velocidade da via exibido: ' + lim.txt);
+  ok(lim.st.tileCache > 0, 'imagens de mapa guardadas no cache local (' + lim.st.tileCache + ')');
   await page.screenshot({ path: path.join(OUT, '03-navegando.png') });
 
   await page.click('text=Mapa: direção');
@@ -111,6 +120,23 @@ function fakeRoute() {
   await page.click('text=Ajustes');
   await page.waitForSelector('#legacyChoice');
   await page.screenshot({ path: path.join(OUT, '06-ajustes.png') });
+
+  console.log('Início automático real, cache offline e preferências');
+  var pa = await ctx.newPage();
+  await pa.goto(base + '/', { waitUntil: 'load' }); await pa.waitForSelector('#realmap'); await pa.waitForTimeout(800);
+  await pa.fill('#dest', 'Praça Central'); await pa.click('text=Buscar'); await pa.waitForSelector('#results .result'); await pa.click('#results .result');
+  await pa.waitForFunction(function () { return document.body.className.indexOf('driving') >= 0; }, null, { timeout: 12000 });
+  ok(true, 'rota iniciou sozinha após a contagem (sem tocar em Ir agora)');
+  await pa.evaluate(function () { TEX.voice(); });
+  await pa.reload({ waitUntil: 'load' }); await pa.waitForSelector('#realmap'); await pa.waitForTimeout(600);
+  ok((await pa.evaluate(function () { return TEX.state().voice; })) === false, 'voz desligada continua desligada após reabrir');
+  await pa.close();
+  var before = api.tile; tileFail = true;
+  var po = await ctx.newPage();
+  await po.goto(base + '/', { waitUntil: 'load' }); await po.waitForSelector('#realmap'); await po.waitForTimeout(1800);
+  var loaded = await po.evaluate(function () { return document.querySelectorAll('#maprot .leaflet-tile-loaded').length; });
+  ok(loaded > 0, 'mapa exibe imagens do cache com a rede de mapas fora do ar (' + loaded + ' imagens)');
+  tileFail = false; await po.close();
 
   console.log('Modo Legacy (iPad antigo, vertical 768x1024)');
   var p2 = await ctx.newPage(); await p2.setViewportSize({ width: 768, height: 1024 });

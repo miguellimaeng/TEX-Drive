@@ -22,7 +22,10 @@
     ACC_MAX = 100; // iPad antigo: precisão do GPS costuma ficar entre 20 e 100 m
   function load(k, d) {
     try {
-      return JSON.parse(localStorage.getItem(k)) || d;
+      var raw = localStorage.getItem(k);
+      if (raw === null) return d;
+      var v = JSON.parse(raw);
+      return v === null ? d : v;
     } catch (e) {
       storage = false;
       return d;
@@ -290,9 +293,13 @@
     compassUI();
     set("expandBtn", mapExpanded ? "Voltar ao painel" : "Expandir mapa ⛶");
     set("rotBtn", headingUp ? "Mapa: direção ↻" : "Mapa: norte ⬆");
+    var cd = autoStartAt ? Math.max(1, Math.ceil((autoStartAt - Date.now()) / 1000)) : 0;
+    var ac = el("autoCancel");
+    if (ac) ac.style.display = cd ? "" : "none";
     set(
       "quickState",
       navFailure ||
+        (cd ? "Iniciando em " + cd + " s…" : "") ||
         (routeBusy
           ? "Calculando rota…"
           : navPending
@@ -305,10 +312,23 @@
                   ? "Destino selecionado"
                   : "Escolha seu destino")
     );
+    var lt = el("lastTrip");
+    if (lt) {
+      lt.disabled = !history.length;
+      var ls = lt.querySelector("span");
+      if (ls)
+        ls.textContent = history.length
+          ? history[0].name.split(",")[0].slice(0, 22)
+          : "Última rota";
+    }
     var e = el("quickGo");
     if (e) {
       e.disabled = !destination || active;
-      e.textContent = navGo ? "Aguardando rota…" : "Ir agora ▶";
+      e.textContent = navGo
+        ? "Aguardando rota…"
+        : cd
+          ? "Ir agora ▶ (" + cd + " s)"
+          : "Ir agora ▶";
     }
     var q = el("quickDest");
     if (q) q.style.display = active || driving ? "none" : "";
@@ -361,7 +381,7 @@
     return (
       '<div id="quickDest" class="quickdest">' +
       profilePanel() +
-      '<div class="fields"><input id="dest" placeholder="Para onde vamos?" onkeydown="if(event.keyCode===13)TEX.search()"><button onclick="TEX.search()">Buscar</button></div><div class="routequick"><button onclick="TEX.shortcutGo(\'casa\')">⌂ Casa</button><button onclick="TEX.shortcutGo(\'trabalho\')">Trabalho</button><button onclick="TEX.go(1)">Favoritos</button></div><p id="searchstatus" class="muted">Pesquise endereço, cidade ou estabelecimento.</p><div id="results"></div><div id="dashRecent"></div><div id="quickRoutes"></div><small id="quickState" class="destonly"></small><button id="quickGo" class="primary destonly" onclick="TEX.irAgora()" disabled>Ir agora ▶</button><button class="destonly" onclick="TEX.clearRoute()">Limpar destino</button></div>'
+      '<div class="fields"><input id="dest" placeholder="Para onde vamos?" onkeydown="if(event.keyCode===13)TEX.search()"><button onclick="TEX.search()">Buscar</button></div><div class="routequick bigtiles"><button onclick="TEX.shortcutGo(\'casa\')">⌂<span>Casa</span></button><button onclick="TEX.shortcutGo(\'trabalho\')">▣<span>Trabalho</span></button><button id="lastTrip" onclick="TEX.recentGo(0)">↺<span>Última rota</span></button><button id="tileRadio" onclick="TEX.resumeAudio()">♫<span>Rádio</span></button><button onclick="TEX.go(1)">★<span>Favoritos</span></button></div><p id="searchstatus" class="muted">Pesquise endereço, cidade ou estabelecimento.</p><div id="results"></div><div id="dashRecent"></div><div id="quickRoutes"></div><small id="quickState" class="destonly"></small><button id="quickGo" class="primary destonly" onclick="TEX.irAgora()" disabled>Ir agora ▶</button><button id="autoCancel" class="destonly" style="display:none" onclick="TEX.autoCancel()">Cancelar início automático</button><button class="destonly" onclick="TEX.clearRoute()">Limpar destino</button></div>'
     );
   }
   function navTop() {
@@ -410,6 +430,8 @@
     navPending = false;
     navGo = false;
     navFailure = "";
+    autoStartAt = 0;
+    pendingAuto = false;
     routeSeq++;
     active = false;
     progress = null;
@@ -433,12 +455,33 @@
     return '<div class="quickmedia"><button onclick="TEX.resumeAudio()">▶ Continuar áudio</button><button onclick="TEX.go(3)">Minha música / rádios</button><button onclick="TEX.spotify()">Spotify oficial ↗</button></div><div id="dashFav"></div>';
   }
 
-  var autoExpand = load("texAutoExpand", false) === true;
+  var autoExpand = load("texAutoExpand", false) === true,
+    autoGo = load("texAutoGo", true) !== false,
+    autoStartAt = 0,
+    pendingAuto = false;
+  function autoCancel() {
+    autoStartAt = 0;
+    pendingAuto = false;
+    navLabels();
+  }
+  function autoStartTick() {
+    if (!autoStartAt) return;
+    if (!destination || !route || active || navGo) {
+      autoStartAt = 0;
+      return;
+    }
+    if (Date.now() >= autoStartAt) {
+      autoStartAt = 0;
+      irAgora();
+    } else navLabels();
+  }
   function viewSettings() {
     return panel(
       "Preferências de navegação",
       '<button id="autoExpandPref" onclick="TEX.autoExpand()">Mapa expandido automático: ' +
         (autoExpand ? "sim" : "não") +
+        '</button><button id="autoGoPref" onclick="TEX.autoGoToggle()">Iniciar rota automaticamente (5 s): ' +
+        (autoGo ? "sim" : "não") +
         '</button><p class="muted">Memoriza a preferência para iniciar novas rotas. Mapa 2D com norte para cima e seta direcional.</p>'
     );
   }
@@ -525,7 +568,7 @@
         profiles[profile].engine +
         "/route/v1/driving/" +
         c +
-        "?overview=full&geometries=geojson&steps=true&alternatives=true"
+        "?overview=full&geometries=geojson&steps=true&alternatives=true&annotations=maxspeed"
     );
   }
   function profilePanel() {
@@ -556,6 +599,8 @@
     )
       return;
     travelProfile = k;
+    autoStartAt = 0;
+    pendingAuto = !!destination;
     save("texProfile", k);
     routeSeq++;
     route = null;
@@ -640,6 +685,7 @@
   }
   function chooseAlt(i) {
     if (active || driving || !alternatives[i]) return;
+    autoStartAt = 0;
     adopt(alternatives[i]);
     drawRoute();
     updateRoute();
@@ -748,6 +794,12 @@
       (legacyPreference === "auto" && legacyDetected);
     render();
     navResize();
+  }
+  function carTips() {
+    return panel(
+      "Dicas para o iPad no carro",
+      '<ul class="tipbox"><li><strong>Tela sempre acesa:</strong> Ajustes do iPad → Geral → Auto-Bloqueio → <strong>Nunca</strong>.</li><li><strong>Brilho:</strong> reduza à noite; o tema do app já é escuro.</li><li><strong>Energia:</strong> use carregador veicular de boa qualidade com cabo de 30 pinos; bateria antiga cai rápido com GPS ligado.</li><li><strong>GPS:</strong> deixe o iPad com céu aberto no painel por 1–2 minutos antes de sair; o primeiro sinal do iPad 3 demora.</li><li><strong>Ícone na Tela de Início:</strong> se o GPS pedir permissão toda vez, teste também pelo Safari normal.</li><li><strong>Mapa em cache:</strong> <span id="tileInfo"></span></li></ul>'
+    );
   }
   function legacySettings() {
     return panel(
@@ -921,8 +973,147 @@
         : "") +
       '<div class="mapframe"><div id="realmap" class="realmap" aria-label="Mapa interativo"><div id="maprot"></div></div>' +
       compassHTML() +
-      '<div class="mapzoom"><button type="button" aria-label="Aproximar" onclick="TEX.zoom(1)">+</button><button type="button" aria-label="Afastar" onclick="TEX.zoom(-1)">−</button></div><small class="osmattr">© OpenStreetMap</small></div><div class="maptools"><button onclick="TEX.gps()">Ativar GPS</button><button onclick="TEX.center()">Minha posição</button><button onclick="TEX.go(1)">Destino e rotas</button></div><small id="mapnotice">Mapa online. GPS depende de permissão.</small><p id="coords">GPS não iniciado</p><a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Reportar erro no mapa</a>'
+      '<div class="mapzoom"><button type="button" aria-label="Aproximar" onclick="TEX.zoom(1)">+</button><button type="button" aria-label="Afastar" onclick="TEX.zoom(-1)">−</button></div><div class="mapspeed"><div id="limitBadge" class="limitbadge" style="display:none"></div><div class="mapspeedbox"><strong id="mapSpeed">—</strong><small>km/h</small></div></div><small class="osmattr">© OpenStreetMap</small></div><div class="maptools"><button onclick="TEX.gps()">Ativar GPS</button><button onclick="TEX.center()">Minha posição</button><button onclick="TEX.go(1)">Destino e rotas</button></div><small id="mapnotice">Mapa online. GPS depende de permissão.</small><p id="coords">GPS não iniciado</p><a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Reportar erro no mapa</a>'
     );
+  }
+  // Cache das imagens de mapa já exibidas (IndexedDB). Não baixa regiões inteiras: a política de uso
+  // dos mapas do OpenStreetMap proíbe download em massa. Serve para falhas de sinal em áreas já vistas.
+  var TILE_MAX = 500,
+    TILE_TTL = 14 * 86400000,
+    tdb = null,
+    tdbState = 0,
+    tdbWait = [],
+    tcount = 0,
+    twrites = true;
+  function tdbOpen(cb) {
+    if (tdbState === 2) return cb(tdb);
+    tdbWait.push(cb);
+    if (tdbState === 1) return;
+    tdbState = 1;
+    function done(db) {
+      tdb = db;
+      tdbState = 2;
+      var q = tdbWait;
+      tdbWait = [];
+      q.forEach(function (f) {
+        f(tdb);
+      });
+    }
+    try {
+      var r = window.indexedDB.open("texTiles", 1);
+      r.onupgradeneeded = function () {
+        var st = r.result.createObjectStore("t");
+        st.createIndex("t", "t");
+      };
+      r.onsuccess = function () {
+        try {
+          var c = r.result.transaction("t", "readonly").objectStore("t").count();
+          c.onsuccess = function () {
+            tcount = c.result || 0;
+            done(r.result);
+          };
+          c.onerror = function () {
+            done(r.result);
+          };
+        } catch (e) {
+          done(null);
+        }
+      };
+      r.onerror = r.onblocked = function () {
+        done(null);
+      };
+    } catch (e) {
+      done(null);
+    }
+  }
+  function tileGet(key, cb) {
+    tdbOpen(function (db) {
+      if (!db) return cb(null);
+      try {
+        var q = db.transaction("t", "readonly").objectStore("t").get(key);
+        q.onsuccess = function () {
+          var v = q.result;
+          cb(v && Date.now() - v.t < TILE_TTL ? v.d : null);
+        };
+        q.onerror = function () {
+          cb(null);
+        };
+      } catch (e) {
+        cb(null);
+      }
+    });
+  }
+  function tilePut(key, data) {
+    if (!twrites) return;
+    tdbOpen(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction("t", "readwrite"),
+          st = tx.objectStore("t");
+        st.put({ d: data, t: Date.now() }, key);
+        tcount++;
+        tx.onerror = tx.onabort = function () {
+          twrites = false; // cota do navegador atingida ou erro: para de gravar
+        };
+        if (tcount > TILE_MAX) {
+          var n = tcount - TILE_MAX + 50;
+          tcount -= n;
+          var cur = st.index("t").openCursor();
+          cur.onsuccess = function () {
+            var c = cur.result;
+            if (c && n-- > 0) {
+              c["delete"]();
+              c["continue"]();
+            }
+          };
+        }
+      } catch (e) {
+        twrites = false;
+      }
+    });
+  }
+  function cachedTiles(url, opts) {
+    var Layer = L.TileLayer.extend({
+      createTile: function (coords, done) {
+        var self = this,
+          tile = document.createElement("img"),
+          key = coords.z + "/" + coords.x + "/" + coords.y,
+          fromCache = false;
+        tile.alt = "";
+        tile.onload = function () {
+          if (!fromCache) {
+            setTimeout(function () {
+              try {
+                var c = document.createElement("canvas");
+                c.width = tile.naturalWidth || 256;
+                c.height = tile.naturalHeight || 256;
+                c.getContext("2d").drawImage(tile, 0, 0);
+                tilePut(key, c.toDataURL("image/png"));
+              } catch (e) {
+                /* imagem de outro domínio: não grava */
+              }
+            }, 60);
+          }
+          self._tileOnLoad(done, tile);
+        };
+        tile.onerror = function (e) {
+          self._tileOnError(done, tile, e);
+        };
+        if (!window.indexedDB) {
+          tile.src = this.getTileUrl(coords);
+          return tile;
+        }
+        var net = this.getTileUrl(coords);
+        tileGet(key, function (data) {
+          if (data) {
+            fromCache = true;
+            tile.src = data;
+          } else tile.src = net;
+        });
+        return tile;
+      }
+    });
+    return new Layer(url, opts);
   }
   function initMap() {
     if (!el("realmap")) return;
@@ -944,7 +1135,7 @@
       pos ? [pos.latitude, pos.longitude] : [-14.2, -51.9],
       pos ? 15 : 4
     );
-    var tiles = L.tileLayer(
+    var tiles = cachedTiles(
       useProxy
         ? "/api/tile?z={z}&x={x}&y={y}"
         : "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -1186,6 +1377,8 @@
     destination = d;
     route = null;
     routeSeq++;
+    autoStartAt = 0;
+    pendingAuto = true;
     applyTheme();
     drawRoute();
     updateRoute();
@@ -1270,6 +1463,10 @@
         navStart();
       } else {
         navPending = false;
+        if (autoGo && pendingAuto && !active) {
+          autoStartAt = Date.now() + 5000;
+          pendingAuto = false;
+        }
         navUpdate();
         navLabels();
       }
@@ -1344,6 +1541,18 @@
     for (i = 1; i < c.length; i++)
       cum.push(cum[i - 1] + meters(c[i - 1], c[i]));
     r.texCum = cum;
+    // limite de velocidade por trecho (km/h; 0 = desconhecido), alinhado aos segmentos da geometria
+    r.texMax = [];
+    (r.legs || []).forEach(function (l) {
+      var a = l.annotation && l.annotation.maxspeed;
+      if (!a) return;
+      a.forEach(function (x) {
+        r.texMax.push(
+          x && x.unit === "km/h" && isFinite(x.speed) ? x.speed : x && x.unit === "mph" && isFinite(x.speed) ? Math.round(x.speed * 1.609) : 0
+        );
+      });
+    });
+    if (r.texMax.length !== c.length - 1) r.texMax = [];
     r.texSteps = [];
     var along = 0;
     (r.legs || []).forEach(function (l) {
@@ -1538,6 +1747,41 @@
       }
     }
     updateRoute();
+  }
+  function limitAt(along) {
+    if (!route || !route.texMax || !route.texMax.length) return 0;
+    var cu = route.texCum,
+      lo = 0,
+      hi = cu.length - 2;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (cu[mid] <= along) lo = mid;
+      else hi = mid - 1;
+    }
+    return route.texMax[lo] || 0;
+  }
+  function limitUI() {
+    var b = el("limitBadge");
+    if (!b) return;
+    set(
+      "mapSpeed",
+      routeReadyGPS() && typeof pos.speed === "number" && isFinite(pos.speed)
+        ? Math.round(pos.speed * 3.6)
+        : "—"
+    );
+    var lim = active && progress && !off ? limitAt(progress.along) : 0;
+    if (!lim) {
+      b.style.display = "none";
+      return;
+    }
+    var v =
+      routeReadyGPS() && typeof pos.speed === "number" && isFinite(pos.speed)
+        ? pos.speed * 3.6
+        : 0;
+    b.style.display = "block";
+    b.className = "limitbadge" + (v > lim + 3 ? " over" : "");
+    b.textContent = String(lim);
+    b.title = "Limite de velocidade da via (OpenStreetMap), km/h";
   }
   function navPanel() {
     return '<div class="navguide"><strong id="navturn">Navegação assistida</strong><div id="navnext" class="routeinfo">—</div><p id="navmsg" class="muted"></p><button class="primary" onclick="TEX.navStart()">Ir agora ▶</button> <button onclick="TEX.navStop()">Encerrar navegação</button> <button id="voicebtn" onclick="TEX.voice()">Voz desligada</button><div id="alts"></div><p><button onclick="TEX.shortcut(\'casa\',false)">Casa</button> <button onclick="TEX.shortcut(\'trabalho\',false)">Trabalho</button></p><button onclick="TEX.shortcut(\'casa\',true)">Salvar como casa</button> <button onclick="TEX.shortcut(\'trabalho\',true)">Salvar como trabalho</button><div id="recent"></div></div>';
@@ -2069,7 +2313,8 @@
       '<div class="cockpit"><div class="leftstack">' +
       panel(
         "Velocidade GPS",
-        gauge() + '<small id="accuracy">Precisão: —</small>'
+        gauge() +
+          '<small id="accuracy">Precisão: —</small>'
       ) +
       panel(
         "Hora local",
@@ -2577,9 +2822,16 @@
     );
   }
 
+  function iphoneGuide() {
+    return panel(
+      "Música pelo iPhone (recomendado)",
+      '<ol class="tipbox"><li>No iPhone, abra Ajustes → Bluetooth e conecte ao <strong>Peugeot</strong> (o carro vira a caixa de som).</li><li>Abra o Spotify, YouTube Music ou Apple Música no iPhone e toque a playlist.</li><li>Deixe o TEX Drive no iPad só com mapa e GPS. O som e os controles ficam no iPhone ou nos botões do volante.</li><li>O iPad pode continuar com rádio próprio: o app pausa o áudio do iPad se você iniciar vídeo.</li></ol><p class="muted">Motivo: Spotify e YouTube Music exigem navegador moderno, que o iPad 3 (iOS 9) não tem.</p>'
+    );
+  }
   function mediaPage() {
     return (
       audioHome() +
+      iphoneGuide() +
       ytPanel() +
       spotifyPanel() +
       '<div class="row">' +
@@ -2933,6 +3185,7 @@
     if (page === 7)
       b =
         legacySettings() +
+        carTips() +
         viewSettings() +
         musicSettings() +
         panel(
@@ -2944,7 +3197,7 @@
     el("main").innerHTML =
       "<h1>" +
       names[page] +
-      "</h1><small>V2.0 · Navegação assistida online · modo Legacy para iPad antigo · homologação física pendente</small>" +
+      "</h1><small>V2.1 · Navegação assistida online · modo Legacy para iPad antigo · homologação física pendente</small>" +
       b;
     initMap();
     updateRoute();
@@ -3010,6 +3263,14 @@
         hour: "2-digit",
         minute: "2-digit"
       })
+    );
+    limitUI();
+    autoStartTick();
+    set(
+      "tileInfo",
+      tcount
+        ? tcount + " imagens guardadas neste aparelho (usadas quando o sinal falha em áreas já vistas)."
+        : "vazio por enquanto; as imagens vistas com internet ficam guardadas automaticamente."
     );
     set("distance", dist.toFixed(2));
     set("max", start ? max.toFixed(0) : "—");
@@ -3338,6 +3599,13 @@
     musicPlay: musicPlay,
     musicFav: musicFav,
     expandMap: expandMap,
+    autoCancel: autoCancel,
+    autoGoToggle: function () {
+      autoGo = !autoGo;
+      save("texAutoGo", autoGo);
+      if (!autoGo) autoCancel();
+      set("autoGoPref", "Iniciar rota automaticamente (5 s): " + (autoGo ? "sim" : "não"));
+    },
     state: function () {
       return {
         navHeading: navHeading,
@@ -3349,6 +3617,10 @@
         zoom: lm ? lm.getZoom() : null,
         anchor: headingAnchor ? [headingAnchor.longitude, headingAnchor.accuracy] : null,
         lon: pos ? pos.longitude : null,
+        tileCache: tcount,
+        voice: voice,
+        limit: progress ? limitAt(progress.along) : 0,
+        autoStartAt: autoStartAt,
         legacy: legacyMode
       };
     },
