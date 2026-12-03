@@ -25,9 +25,10 @@ module.exports = async function (req, res) {
     for (var i = 0; i < HOSTS.length; i++) {
       try {
         var r = await u.upstream(HOSTS[i] + '?data=' + encodeURIComponent(text), { timeout: 9000 });
-        if (r.ok) return await r.json();
+        var tx = await r.text();
+        if (r.ok) { try { return JSON.parse(tx); } catch (e2) { why.push(i + ':json:' + tx.slice(0, 120).replace(/\s+/g, ' ')); continue; } }
         why.push(i + ':' + r.status);
-      } catch (e) { why.push(i + ':' + (e && e.name)); }
+      } catch (e) { why.push(i + ':' + (e && e.name) + ':' + (e && e.cause && (e.cause.code || e.cause.message))); }
     }
     return null;
   }
