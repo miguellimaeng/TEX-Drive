@@ -568,7 +568,7 @@
         profiles[profile].engine +
         "/route/v1/driving/" +
         c +
-        "?overview=full&geometries=geojson&steps=true&alternatives=true&annotations=maxspeed"
+        "?overview=full&geometries=geojson&steps=true&alternatives=true"
     );
   }
   function profilePanel() {
@@ -1541,18 +1541,6 @@
     for (i = 1; i < c.length; i++)
       cum.push(cum[i - 1] + meters(c[i - 1], c[i]));
     r.texCum = cum;
-    // limite de velocidade por trecho (km/h; 0 = desconhecido), alinhado aos segmentos da geometria
-    r.texMax = [];
-    (r.legs || []).forEach(function (l) {
-      var a = l.annotation && l.annotation.maxspeed;
-      if (!a) return;
-      a.forEach(function (x) {
-        r.texMax.push(
-          x && x.unit === "km/h" && isFinite(x.speed) ? x.speed : x && x.unit === "mph" && isFinite(x.speed) ? Math.round(x.speed * 1.609) : 0
-        );
-      });
-    });
-    if (r.texMax.length !== c.length - 1) r.texMax = [];
     r.texSteps = [];
     var along = 0;
     (r.legs || []).forEach(function (l) {
@@ -1748,17 +1736,45 @@
     }
     updateRoute();
   }
-  function limitAt(along) {
-    if (!route || !route.texMax || !route.texMax.length) return 0;
-    var cu = route.texCum,
-      lo = 0,
-      hi = cu.length - 2;
-    while (lo < hi) {
-      var mid = (lo + hi + 1) >> 1;
-      if (cu[mid] <= along) lo = mid;
-      else hi = mid - 1;
-    }
-    return route.texMax[lo] || 0;
+  // Limite de velocidade da via: consulta o OpenStreetMap (tag maxspeed) pelo servidor do app.
+  // Pode não existir para vias sem a informação; nesse caso a placa não aparece.
+  var limitVal = 0,
+    limitAt = 0,
+    limitReq = 0,
+    limitPos = null,
+    limitBusy = false;
+  function limitFetch() {
+    if (
+      limitBusy ||
+      !routeReadyGPS() ||
+      Date.now() - limitReq < 8000 ||
+      !useProxy
+    )
+      return;
+    var here = [pos.longitude, pos.latitude];
+    if (limitPos && meters(limitPos, here) < 60 && Date.now() - limitReq < 30000)
+      return;
+    limitBusy = true;
+    limitReq = Date.now();
+    limitPos = here;
+    var road = (progress && progress.road) || "";
+    request(
+      "/api/maxspeed?lat=" +
+        pos.latitude.toFixed(5) +
+        "&lon=" +
+        pos.longitude.toFixed(5) +
+        "&name=" +
+        encodeURIComponent(road),
+      function (err, d) {
+        limitBusy = false;
+        if (!err && d && typeof d.maxspeed === "number" && d.maxspeed > 0) {
+          limitVal = d.maxspeed;
+          limitAt = Date.now();
+        } else if (!err) {
+          limitVal = 0;
+        }
+      }
+    );
   }
   function limitUI() {
     var b = el("limitBadge");
@@ -1769,7 +1785,8 @@
         ? Math.round(pos.speed * 3.6)
         : "—"
     );
-    var lim = active && progress && !off ? limitAt(progress.along) : 0;
+    if (active && !off) limitFetch();
+    var lim = active && limitVal && Date.now() - limitAt < 60000 ? limitVal : 0;
     if (!lim) {
       b.style.display = "none";
       return;
@@ -3619,7 +3636,7 @@
         lon: pos ? pos.longitude : null,
         tileCache: tcount,
         voice: voice,
-        limit: progress ? limitAt(progress.along) : 0,
+        limit: limitVal,
         autoStartAt: autoStartAt,
         legacy: legacyMode
       };

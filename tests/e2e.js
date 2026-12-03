@@ -15,7 +15,7 @@ function fakeRoute() {
   for (i = 0; i <= 20; i++) c.push([-49.08 + i * 0.001, -26.48]);
   return { routes: [
     { distance: 2000, duration: 240, geometry: { type: 'LineString', coordinates: c },
-      legs: [{ annotation: { maxspeed: c.slice(1).map(function (_, i) { return i < 15 ? { speed: 60, unit: 'km/h' } : { unknown: true }; }) }, steps: [
+      legs: [{ steps: [
         { distance: 1000, name: 'Rua A', maneuver: { type: 'depart', modifier: 'straight' } },
         { distance: 1000, name: 'Rua B', maneuver: { type: 'turn', modifier: 'right' } },
         { distance: 0, name: 'Rua B', maneuver: { type: 'arrive' } } ] }] },
@@ -40,6 +40,7 @@ function fakeRoute() {
   await ctx.route('**/api/tile**', function (r) { api.tile++; tileKeys[r.request().url()] = (tileKeys[r.request().url()] || 0) + 1; if (tileFail) return r.abort('internetdisconnected'); r.fulfill({ contentType: 'image/png', body: PNG }); });
   await ctx.route('**/api/geocode**', function (r) { api.geocode++; r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ display_name: 'Praça Central, Joinville', lat: '-26.4800', lon: '-49.0600' }]) }); });
   await ctx.route('**/api/route**', function (r) { api.route++; r.fulfill({ contentType: 'application/json', body: JSON.stringify(fakeRoute()) }); });
+  await ctx.route('**/api/maxspeed**', function (r) { r.fulfill({ contentType: 'application/json', body: JSON.stringify({ maxspeed: 60 }) }); });
   await ctx.route('**/api/weather**', function (r) { api.weather++; r.fulfill({ contentType: 'application/json', body: JSON.stringify({ current: { temperature_2m: 24.5, weather_code: 1 } }) }); });
   await ctx.route('**/api/radios**', function (r) { api.radios++; r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ name: 'Rádio Teste FM', url_resolved: 'https://example.invalid/stream', tags: 'rock,pop', codec: 'MP3', favicon: '', lastcheckok: 1 }]) }); });
 
