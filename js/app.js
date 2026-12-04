@@ -3216,13 +3216,26 @@
     el("main").innerHTML =
       "<h1>" +
       names[page] +
-      "</h1><small>V2.1 · Navegação assistida online · modo Legacy para iPad antigo · homologação física pendente</small>" +
+      "</h1><small>V2.2 · Navegação assistida online · modo Legacy para iPad antigo · homologação física pendente</small>" +
       b;
-    initMap();
-    updateRoute();
-    updateWeather();
-    maintAlert();
-    mediaUI();
+    // No Safari iOS 10, falhas do mapa ou mídia não podem impedir os demais botões.
+    try { initMap(); } catch (mapError) {
+      if (window.texBootErrors) window.texBootErrors.push("Mapa: " + mapError.message);
+      set("mapnotice", "Mapa não carregou; os demais controles continuam disponíveis.");
+      lm = null;
+    }
+    try { updateRoute(); } catch (routeError) {
+      if (window.texBootErrors) window.texBootErrors.push("Rota: " + routeError.message);
+    }
+    try { updateWeather(); } catch (weatherError) {
+      if (window.texBootErrors) window.texBootErrors.push("Clima: " + weatherError.message);
+    }
+    try { maintAlert(); } catch (maintError) {
+      if (window.texBootErrors) window.texBootErrors.push("Manutenção: " + maintError.message);
+    }
+    try { mediaUI(); } catch (mediaError) {
+      if (window.texBootErrors) window.texBootErrors.push("Mídia: " + mediaError.message);
+    }
     if ((page === 1 || page === 0) && results.length) showResults();
     update();
     navLabels();
